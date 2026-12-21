@@ -67,12 +67,22 @@ export function Layout({ children }: { children: ReactNode }) {
     profile?.avatar_url || (user?.user_metadata?.avatar_url as string | undefined) || null
 
   return (
-    <div className="flex min-h-screen flex-col bg-slate-50 text-slate-900">
-      <header className="sticky top-0 z-40 border-b border-slate-200/80 bg-white/95 backdrop-blur-sm">
-        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-3 px-4 sm:px-6">
+    <div className="relative flex min-h-screen flex-col overflow-x-hidden bg-[#F4F7FC] text-slate-900">
+      {/* Ánh sáng pastel mờ ở 2 góc nền trang */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed -top-32 -left-32 z-0 h-96 w-96 rounded-full bg-blue-200/35 blur-3xl"
+      />
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed -right-32 -bottom-32 z-0 h-96 w-96 rounded-full bg-indigo-200/35 blur-3xl"
+      />
+
+      <header className="sticky top-0 z-40 border-b border-slate-100 bg-white/95 backdrop-blur-md">
+        <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-3 px-4 sm:px-6">
           {/* Logo & Brand */}
           <Link to="/" className="flex items-center gap-2.5 text-slate-900">
-            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-blue-600 text-white shadow-xs">
+            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-blue-600 to-indigo-600 text-white shadow-sm">
               <GraduationCap className="h-5 w-5" />
             </span>
             <div className="leading-tight">
@@ -86,14 +96,14 @@ export function Layout({ children }: { children: ReactNode }) {
           </Link>
 
           {/* Desktop Navigation */}
-          <nav className="hidden items-center gap-1 md:flex">
+          <nav className="hidden items-center gap-1.5 md:flex">
             <NavLink
               to="/"
               end
               className={({ isActive }) =>
-                `rounded-lg px-3 py-2 text-sm font-medium transition ${
+                `rounded-full px-4 py-2 text-sm font-semibold transition ${
                   isActive
-                    ? 'bg-blue-50 text-blue-700'
+                    ? 'bg-blue-600 text-white shadow-xs'
                     : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
                 }`
               }
@@ -106,7 +116,7 @@ export function Layout({ children }: { children: ReactNode }) {
               <button
                 type="button"
                 onClick={() => setDropdownOpen((prev) => !prev)}
-                className={`inline-flex cursor-pointer items-center gap-1 rounded-lg px-3 py-2 text-sm font-medium transition ${
+                className={`inline-flex cursor-pointer items-center gap-1 rounded-full px-3.5 py-2 text-sm font-medium transition ${
                   location.pathname.startsWith('/mon/')
                     ? 'bg-blue-50 text-blue-700'
                     : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
@@ -119,7 +129,7 @@ export function Layout({ children }: { children: ReactNode }) {
               </button>
 
               {dropdownOpen && (
-                <div className="absolute left-0 mt-2 w-64 rounded-xl border border-slate-200 bg-white p-1.5 shadow-lg">
+                <div className="absolute left-0 mt-2 w-64 rounded-2xl border border-slate-100 bg-white p-1.5 shadow-xl">
                   {subjectsLoading ? (
                     <p className="px-3 py-2 text-xs text-slate-500">Đang tải môn học...</p>
                   ) : subjects.length === 0 ? (
@@ -130,7 +140,7 @@ export function Layout({ children }: { children: ReactNode }) {
                         key={subject.id}
                         to={`/mon/${subject.slug}`}
                         onClick={() => setDropdownOpen(false)}
-                        className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-50 hover:text-blue-700"
+                        className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-50 hover:text-blue-700"
                       >
                         <SubjectIcon icon={subject.icon} className="h-4 w-4 shrink-0" />
                         <span className="truncate">{subject.name}</span>
@@ -144,9 +154,9 @@ export function Layout({ children }: { children: ReactNode }) {
             <NavLink
               to="/huong-dan-ai"
               className={({ isActive }) =>
-                `inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium transition ${
+                `inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-sm font-medium transition ${
                   isActive
-                    ? 'bg-blue-50 text-blue-700'
+                    ? 'bg-blue-600 text-white shadow-xs'
                     : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
                 }`
               }
@@ -159,15 +169,21 @@ export function Layout({ children }: { children: ReactNode }) {
               <NavLink
                 to="/duyet-bai"
                 className={({ isActive }) =>
-                  `inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium transition ${
+                  `inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-sm font-medium transition ${
                     isActive
-                      ? 'bg-violet-50 text-violet-700'
+                      ? 'bg-violet-600 text-white shadow-xs'
                       : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
                   }`
                 }
               >
-                <ClipboardCheck className="h-4 w-4 text-violet-600" />
-                Duyệt bài
+                {({ isActive }) => (
+                  <>
+                    <ClipboardCheck
+                      className={`h-4 w-4 ${isActive ? 'text-white' : 'text-violet-600'}`}
+                    />
+                    Duyệt bài
+                  </>
+                )}
               </NavLink>
             )}
           </nav>
@@ -395,10 +411,10 @@ export function Layout({ children }: { children: ReactNode }) {
         )}
       </header>
 
-      <main className="flex-1">{children}</main>
+      <main className="relative z-10 flex-1">{children}</main>
 
-      <footer className="border-t border-slate-200 bg-white py-6">
-        <div className="mx-auto flex max-w-6xl flex-col gap-2 px-4 text-xs text-slate-500 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+      <footer className="relative z-10 border-t border-slate-200/80 bg-white/90 py-6 backdrop-blur-xs">
+        <div className="mx-auto flex max-w-7xl flex-col gap-2 px-4 text-xs text-slate-500 sm:flex-row sm:items-center sm:justify-between sm:px-6">
           <p className="font-medium text-slate-700">
             Kho Học Liệu Số Đa Môn THPT — Phục vụ tự học &amp; ứng dụng AI có định hướng
           </p>
