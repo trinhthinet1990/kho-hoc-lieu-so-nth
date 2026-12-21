@@ -2,16 +2,23 @@ import { useEffect, useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import {
   ArrowLeft,
+  Award,
   BookOpen,
   ChevronRight,
   ClipboardCheck,
   Clock,
   ExternalLink,
   FolderOpen,
+  HelpCircle,
+  History,
   Loader2,
+  Play,
 } from 'lucide-react'
+import { QuizAttemptsModal } from '../components/QuizAttemptsModal'
+import { useAuth } from '../contexts/AuthContext'
 import { getSubjectIconMeta, SubjectIcon } from '../lib/icons'
 import { supabase } from '../lib/supabase'
+import { countQuizQuestions, type QuizAttempt } from '../types/quiz'
 import {
   ASSESSMENT_TYPE_LABELS,
   GRADE_OPTIONS,
@@ -29,6 +36,7 @@ interface TopicWithLessons extends Topic {
 export function SubjectPage() {
   const { slug } = useParams<{ slug: string }>()
   const [searchParams, setSearchParams] = useSearchParams()
+  const { user } = useAuth()
 
   const initialGradeParam = Number(searchParams.get('grade'))
   const initialGrade: 10 | 11 | 12 =
@@ -47,6 +55,8 @@ export function SubjectPage() {
 
   const [quizzes, setQuizzes] = useState<Resource[]>([])
   const [quizzesLoading, setQuizzesLoading] = useState(false)
+  const [attemptsByQuizId, setAttemptsByQuizId] = useState<Record<string, QuizAttempt[]>>({})
+  const [historyQuiz, setHistoryQuiz] = useState<Resource | null>(null)
   const [semesterFilter, setSemesterFilter] = useState<'all' | '1' | '2'>('all')
   const [assessmentFilter, setAssessmentFilter] = useState<'all' | AssessmentType>('all')
 
@@ -141,6 +151,44 @@ export function SubjectPage() {
       isMounted = false
     }
   }, [subject?.id, grade])
+
+  const uid = user?.id
+  useEffect(() => {
+    if (!uid) {
+      Promise.resolve().then(() => setAttemptsByQuizId({}))
+      return
+    }
+    const directQuizIds = quizzes.filter((q) => Boolean(q.quiz_data)).map((q) => q.id)
+    if (directQuizIds.length === 0) return
+
+    let isMounted = true
+    Promise.resolve()
+      .then(async () => {
+        const { data } = await supabase
+          .from('quiz_attempts')
+          .select('*')
+          .eq('user_id', uid)
+          .in('resource_id', directQuizIds)
+          .order('submitted_at', { ascending: false })
+
+        if (!isMounted || !data) return
+        const grouped: Record<string, QuizAttempt[]> = {}
+        for (const row of data as QuizAttempt[]) {
+          if (!grouped[row.resource_id]) {
+            grouped[row.resource_id] = []
+          }
+          grouped[row.resource_id].push(row)
+        }
+        setAttemptsByQuizId(grouped)
+      })
+      .catch(() => {
+        // Bỏ qua nếu không đọc được lịch sử làm bài
+      })
+
+    return () => {
+      isMounted = false
+    }
+  }, [uid, quizzes])
 
   function handleSelectGrade(nextGrade: 10 | 11 | 12) {
     setGrade(nextGrade)
@@ -397,65 +445,116 @@ export function SubjectPage() {
             </div>
           ) : (
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-              {filteredQuizzes.map((quiz) => (
-                <article
-                  key={quiz.id}
-                  className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-5 shadow-xs"
-                >
-                  <div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      {quiz.assessment_type && (
-                        <span className="rounded-full bg-blue-50 px-2.5 py-0.5 text-xs font-semibold text-blue-700">
-                          {ASSESSMENT_TYPE_LABELS[quiz.assessment_type]}
-                        </span>
-                      )}
-                      {quiz.semester && (
-                        <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-700">
-                          Học kì {quiz.semester}
-                        </span>
-                      )}
-                      {quiz.duration_minutes && (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-medium text-amber-800">
-                          <Clock className="h-3.5 w-3.5" />
-                          {quiz.duration_minutes} phút
-                        </span>
+              {filteredQuizzes.map((quiz) => {
+                const quizAttempts = attemptsByQuizId[quiz.id] ?? []
+                const bestScore =
+                  quizAttempts.length > 0
+                    ? Math.max(...quizAttempts.map((a) => Number(a.score)))
+                    : null
+
+                return (
+                  <article
+                    key={quiz.id}
+                    className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-5 shadow-xs"
+                  >
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {quiz.assessment_type && (
+                          <span className="rounded-full bg-blue-50 px-2.5 py-0.5 text-xs font-semibold text-blue-700">
+                            {ASSESSMENT_TYPE_LABELS[quiz.assessment_type]}
+                          </span>
+                        )}
+                        {quiz.semester && (
+                          <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-700">
+                            Học kì {quiz.semester}
+                          </span>
+                        )}
+                        {quiz.duration_minutes && (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-medium text-amber-800">
+                            <Clock className="h-3.5 w-3.5" />
+                            {quiz.duration_minutes} phút
+                          </span>
+                        )}
+                        {quiz.quiz_data && (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-violet-50 px-2.5 py-0.5 text-xs font-semibold text-violet-700">
+                            <HelpCircle className="h-3.5 w-3.5" />
+                            {countQuizQuestions(quiz.quiz_data)} câu
+                          </span>
+                        )}
+                        {user && quiz.quiz_data && bestScore !== null && (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700 ring-1 ring-emerald-200">
+                            <Award className="h-3.5 w-3.5" />
+                            Điểm cao nhất: {bestScore.toFixed(2)}/10
+                          </span>
+                        )}
+                      </div>
+
+                      <h3 className="mt-3 text-base font-bold text-slate-900">{quiz.title}</h3>
+                      {quiz.description && (
+                        <p className="mt-1.5 text-sm leading-relaxed text-slate-600">
+                          {quiz.description}
+                        </p>
                       )}
                     </div>
 
-                    <h3 className="mt-3 text-base font-bold text-slate-900">{quiz.title}</h3>
-                    {quiz.description && (
-                      <p className="mt-1.5 text-sm leading-relaxed text-slate-600">
-                        {quiz.description}
-                      </p>
-                    )}
-                  </div>
+                    <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-4">
+                      {quiz.quiz_data ? (
+                        <>
+                          <Link
+                            to={`/kiem-tra/${quiz.id}`}
+                            className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-blue-700"
+                          >
+                            <Play className="h-4 w-4" />
+                            Làm bài ngay
+                          </Link>
 
-                  <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-4">
-                    <a
-                      href={quiz.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-blue-700"
-                    >
-                      Làm bài ngay
-                      <ExternalLink className="h-4 w-4" />
-                    </a>
+                          {user && quizAttempts.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => setHistoryQuiz(quiz)}
+                              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50 px-3.5 py-2 text-sm font-semibold text-blue-700 transition hover:bg-blue-100"
+                            >
+                              <History className="h-4 w-4" />
+                              Lịch sử ({quizAttempts.length} lần)
+                            </button>
+                          )}
+                        </>
+                      ) : quiz.url ? (
+                        <a
+                          href={quiz.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-blue-700"
+                        >
+                          Làm bài ngay
+                          <ExternalLink className="h-4 w-4" />
+                        </a>
+                      ) : null}
 
-                    {quiz.lesson_id && (
-                      <Link
-                        to={`/bai-hoc/${quiz.lesson_id}`}
-                        className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
-                      >
-                        Xem trong bài học
-                      </Link>
-                    )}
-                  </div>
-                </article>
-              ))}
+                      {quiz.lesson_id && (
+                        <Link
+                          to={`/bai-hoc/${quiz.lesson_id}`}
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                        >
+                          Xem trong bài học
+                        </Link>
+                      )}
+                    </div>
+                  </article>
+                )
+              })}
             </div>
           )}
         </section>
       )}
+
+      <QuizAttemptsModal
+        open={Boolean(historyQuiz)}
+        onClose={() => setHistoryQuiz(null)}
+        quizTitle={historyQuiz?.title ?? ''}
+        resourceId={historyQuiz?.id ?? ''}
+        attempts={historyQuiz ? (attemptsByQuizId[historyQuiz.id] ?? []) : []}
+      />
     </div>
   )
 }

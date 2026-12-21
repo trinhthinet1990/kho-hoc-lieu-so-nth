@@ -15,6 +15,9 @@ const AdminPage = lazy(() =>
 const ReviewPage = lazy(() =>
   import('./pages/ReviewPage').then((module) => ({ default: module.ReviewPage })),
 )
+const QuizTakePage = lazy(() =>
+  import('./pages/QuizTakePage').then((module) => ({ default: module.QuizTakePage })),
+)
 
 export function App() {
   return (
@@ -33,6 +36,7 @@ export function App() {
                 <Route path="/" element={<HomePage />} />
                 <Route path="/mon/:slug" element={<SubjectPage />} />
                 <Route path="/bai-hoc/:id" element={<LessonPage />} />
+                <Route path="/kiem-tra/:id" element={<QuizTakePage />} />
                 <Route path="/huong-dan-ai" element={<AiGuidePage />} />
                 <Route path="/ca-nhan" element={<ProfilePage />} />
                 <Route path="/duyet-bai" element={<ReviewPage />} />

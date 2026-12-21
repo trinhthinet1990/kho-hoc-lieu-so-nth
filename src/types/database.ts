@@ -1,3 +1,5 @@
+import type { QuizData } from './quiz'
+
 export type UserRole = 'student' | 'reviewer' | 'admin'
 export type UserStatus = 'pending' | 'active' | 'locked'
 
@@ -87,7 +89,8 @@ export interface Resource {
   assessment_type: AssessmentType | null
   duration_minutes: number | null
   semester: 1 | 2 | null
-  url: string
+  url: string | null
+  quiz_data: QuizData | null
   thumbnail_url: string | null
   origin_type: OriginType
   author_name: string | null
@@ -181,6 +184,7 @@ export interface ResourceSubmission {
   duration_minutes: number | null
   semester: 1 | 2 | null
   external_url: string | null
+  quiz_data: QuizData | null
   storage_path: string | null
   file_name: string | null
   file_mime_type: string | null

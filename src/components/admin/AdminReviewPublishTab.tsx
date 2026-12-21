@@ -11,6 +11,7 @@ import {
   Sparkles,
   XCircle,
 } from 'lucide-react'
+import { QuizPreviewList } from '../QuizPreviewList'
 import { useAuth } from '../../contexts/AuthContext'
 import { supabase } from '../../lib/supabase'
 import { slugifyVietnamese } from '../../lib/utils'
@@ -23,6 +24,7 @@ import {
   type Subject,
   type SubmissionStatus,
 } from '../../types/database'
+import { countQuizQuestions } from '../../types/quiz'
 
 interface AdminSubmissionItem extends ResourceSubmission {
   subjects: {
@@ -67,6 +69,7 @@ export function AdminReviewPublishTab() {
   const [subjectFilter, setSubjectFilter] = useState('all')
 
   const [signedUrls, setSignedUrls] = useState<Record<string, string>>({})
+  const [expandedQuizIds, setExpandedQuizIds] = useState<Record<string, boolean>>({})
   const [signingId, setSigningId] = useState<string | null>(null)
   const [techCheckedMap, setTechCheckedMap] = useState<Record<string, boolean>>({})
   const [adminNotesMap, setAdminNotesMap] = useState<Record<string, string>>({})
@@ -191,8 +194,8 @@ export function AdminReviewPublishTab() {
         finalUrl = publicUrlData.publicUrl
       }
 
-      if (!finalUrl) {
-        throw new Error('Học liệu không có tệp hay đường dẫn hợp lệ để xuất bản.')
+      if (!finalUrl && !item.quiz_data) {
+        throw new Error('Học liệu không có tệp, đường dẫn hay bộ câu hỏi hợp lệ để xuất bản.')
       }
 
       // Tạo bản ghi chính thức trong bảng resources
@@ -209,7 +212,8 @@ export function AdminReviewPublishTab() {
           assessment_type: item.assessment_type,
           duration_minutes: item.duration_minutes,
           semester: item.semester,
-          url: finalUrl,
+          url: finalUrl || null,
+          quiz_data: item.quiz_data ?? null,
           origin_type: item.origin_type,
           author_name: item.author_name,
           author_class: item.allow_show_class ? item.author_class : null,
@@ -411,6 +415,11 @@ export function AdminReviewPublishTab() {
                   <span className="rounded bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">
                     {RESOURCE_TYPE_LABELS[item.resource_type]}
                   </span>
+                  {item.quiz_data && (
+                    <span className="rounded-full bg-violet-50 px-2.5 py-0.5 text-xs font-semibold text-violet-700 ring-1 ring-violet-200">
+                      Thi trực tiếp ({countQuizQuestions(item.quiz_data)} câu)
+                    </span>
+                  )}
                   <span className="rounded bg-slate-100 px-2 py-0.5 text-xs text-slate-600">
                     {SUBMISSION_GROUP_LABELS[item.submission_group]}
                   </span>
@@ -495,7 +504,31 @@ export function AdminReviewPublishTab() {
                       <ExternalLink className="h-4 w-4" />
                     </a>
                   )}
+
+                  {item.quiz_data && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setExpandedQuizIds((prev) => ({
+                          ...prev,
+                          [item.id]: !prev[item.id],
+                        }))
+                      }
+                      className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-violet-200 bg-violet-50 px-3.5 py-2 text-xs font-semibold text-violet-800 hover:bg-violet-100"
+                    >
+                      <Eye className="h-4 w-4" />
+                      {expandedQuizIds[item.id]
+                        ? 'Thu gọn nội dung đề thi'
+                        : `Xem trước đề thi (${countQuizQuestions(item.quiz_data)} câu)`}
+                    </button>
+                  )}
                 </div>
+
+                {item.quiz_data && expandedQuizIds[item.id] && (
+                  <div className="max-h-[460px] overflow-y-auto rounded-xl border border-slate-200 bg-slate-50 p-3">
+                    <QuizPreviewList quizData={item.quiz_data} />
+                  </div>
+                )}
 
                 {signedUrl && (
                   <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">

@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router-dom'
 import {
   AlertTriangle,
   ArrowLeft,
+  Award,
   CheckCircle2,
   ChevronRight,
   Circle,
@@ -12,11 +13,14 @@ import {
   Eye,
   FileText,
   Gamepad2,
+  HelpCircle,
+  History,
   Image as ImageIcon,
   Loader2,
   LogIn,
   Maximize2,
   Minimize2,
+  Play,
   PlayCircle,
   Plus,
   Sparkles,
@@ -24,6 +28,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react'
+import { QuizAttemptsModal } from '../components/QuizAttemptsModal'
 import { SubmissionFormModal } from '../components/SubmissionFormModal'
 import { useAuth } from '../contexts/AuthContext'
 import { supabase } from '../lib/supabase'
@@ -40,6 +45,7 @@ import {
   type Resource,
   type ResourceType,
 } from '../types/database'
+import { countQuizQuestions, type QuizAttempt } from '../types/quiz'
 
 interface LessonDetail {
   id: string
@@ -84,6 +90,8 @@ export function LessonPage() {
 
   const [progressMap, setProgressMap] = useState<Record<string, ProgressStatus>>({})
   const [togglingProgressId, setTogglingProgressId] = useState<string | null>(null)
+  const [attemptsByQuizId, setAttemptsByQuizId] = useState<Record<string, QuizAttempt[]>>({})
+  const [historyQuiz, setHistoryQuiz] = useState<Resource | null>(null)
 
   const [contributeNotice, setContributeNotice] = useState<'login' | 'ineligible' | 'submitted' | null>(null)
   const [submissionModalOpen, setSubmissionModalOpen] = useState(false)
@@ -208,6 +216,47 @@ export function LessonPage() {
       isMounted = false
     }
   }, [isActiveUser, user?.id, resources])
+
+  const uidForQuiz = user?.id
+  useEffect(() => {
+    if (!uidForQuiz) {
+      Promise.resolve().then(() => setAttemptsByQuizId({}))
+      return
+    }
+    if (resources.length === 0) return
+    const directQuizIds = resources
+      .filter((r) => r.resource_type === 'quiz' && Boolean(r.quiz_data))
+      .map((r) => r.id)
+    if (directQuizIds.length === 0) return
+
+    let isMounted = true
+    Promise.resolve()
+      .then(async () => {
+        const { data } = await supabase
+          .from('quiz_attempts')
+          .select('*')
+          .eq('user_id', uidForQuiz)
+          .in('resource_id', directQuizIds)
+          .order('submitted_at', { ascending: false })
+
+        if (!isMounted || !data) return
+        const grouped: Record<string, QuizAttempt[]> = {}
+        for (const row of data as QuizAttempt[]) {
+          if (!grouped[row.resource_id]) {
+            grouped[row.resource_id] = []
+          }
+          grouped[row.resource_id].push(row)
+        }
+        setAttemptsByQuizId(grouped)
+      })
+      .catch(() => {
+        // Bỏ qua nếu không tải được lịch sử làm bài
+      })
+
+    return () => {
+      isMounted = false
+    }
+  }, [uidForQuiz, resources])
 
   async function handleToggleCompleted(resourceId: string) {
     if (!isActiveUser || !user?.id) return
@@ -372,17 +421,23 @@ export function LessonPage() {
           </div>
         ) : (
           resources.map((item) => {
-            const youtubeUrl = item.resource_type === 'video' ? toYoutubeEmbedUrl(item.url) : null
+            const safeUrl = item.url ?? ''
+            const youtubeUrl = item.resource_type === 'video' ? toYoutubeEmbedUrl(safeUrl) : null
             const docPreviewUrl =
               item.resource_type === 'document' || item.resource_type === 'other'
-                ? toDocumentPreviewUrl(item.url)
+                ? toDocumentPreviewUrl(safeUrl)
                 : null
-            const formEmbedUrl = item.resource_type === 'quiz' ? toGoogleFormEmbedUrl(item.url) : null
+            const formEmbedUrl = item.resource_type === 'quiz' ? toGoogleFormEmbedUrl(safeUrl) : null
             const isFullscreen = fullscreenEmbedId === item.id
             const isInteractive =
               item.resource_type === 'game' ||
               item.resource_type === 'simulation' ||
               item.resource_type === 'interactive_app'
+            const quizAttempts = attemptsByQuizId[item.id] ?? []
+            const bestQuizScore =
+              quizAttempts.length > 0
+                ? Math.max(...quizAttempts.map((a) => Number(a.score)))
+                : null
 
             return (
               <article
@@ -409,6 +464,23 @@ export function LessonPage() {
                           {item.duration_minutes} phút
                         </span>
                       )}
+
+                      {item.resource_type === 'quiz' && item.quiz_data && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-violet-50 px-2.5 py-1 text-xs font-semibold text-violet-700">
+                          <HelpCircle className="h-3.5 w-3.5" />
+                          {countQuizQuestions(item.quiz_data)} câu
+                        </span>
+                      )}
+
+                      {user &&
+                        item.resource_type === 'quiz' &&
+                        item.quiz_data &&
+                        bestQuizScore !== null && (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700 ring-1 ring-emerald-200">
+                            <Award className="h-3.5 w-3.5" />
+                            Điểm cao nhất: {bestQuizScore.toFixed(2)}/10
+                          </span>
+                        )}
                     </div>
 
                     {isActiveUser && (
@@ -446,13 +518,13 @@ export function LessonPage() {
 
                 {/* Nội dung hiển thị theo từng loại học liệu */}
                 <div className="p-5">
-                  {item.resource_type === 'sketchnote' && (
+                  {item.resource_type === 'sketchnote' && item.url && (
                     <div className="space-y-2">
                       <button
                         type="button"
                         onClick={() => {
                           setZoomScale(1)
-                          setZoomImage({ url: item.url, title: item.title })
+                          setZoomImage({ url: item.url ?? '', title: item.title })
                         }}
                         className="group relative block w-full cursor-zoom-in overflow-hidden rounded-xl border border-slate-200 bg-slate-100"
                       >
@@ -482,7 +554,7 @@ export function LessonPage() {
                             allowFullScreen
                           />
                         </div>
-                      ) : (
+                      ) : item.url ? (
                         <a
                           href={item.url}
                           target="_blank"
@@ -493,23 +565,25 @@ export function LessonPage() {
                           Mở video bài giảng
                           <ExternalLink className="h-4 w-4" />
                         </a>
-                      )}
+                      ) : null}
                     </div>
                   )}
 
                   {(item.resource_type === 'document' || item.resource_type === 'other') && (
                     <div className="space-y-3">
                       <div className="flex flex-wrap gap-2">
-                        <a
-                          href={item.url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-blue-700"
-                        >
-                          <Download className="h-4 w-4" />
-                          Mở / Tải tài liệu
-                          <ExternalLink className="h-4 w-4" />
-                        </a>
+                        {item.url && (
+                          <a
+                            href={item.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-blue-700"
+                          >
+                            <Download className="h-4 w-4" />
+                            Mở / Tải tài liệu
+                            <ExternalLink className="h-4 w-4" />
+                          </a>
+                        )}
 
                         {docPreviewUrl && (
                           <button
@@ -540,7 +614,7 @@ export function LessonPage() {
                     </div>
                   )}
 
-                  {isInteractive && (
+                  {isInteractive && item.url && (
                     <div
                       className={
                         isFullscreen
@@ -605,42 +679,69 @@ export function LessonPage() {
 
                   {item.resource_type === 'quiz' && (
                     <div className="space-y-3">
-                      <div className="flex flex-wrap gap-2">
-                        <a
-                          href={item.url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-blue-700"
-                        >
-                          Làm bài ngay
-                          <ExternalLink className="h-4 w-4" />
-                        </a>
-                        {formEmbedUrl && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setExpandedDocs((prev) => ({
-                                ...prev,
-                                [item.id]: !prev[item.id],
-                              }))
-                            }
-                            className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 transition hover:bg-slate-50"
+                      {item.quiz_data ? (
+                        <div className="flex flex-wrap items-center gap-2.5">
+                          <Link
+                            to={`/kiem-tra/${item.id}`}
+                            className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-blue-700"
                           >
-                            <Eye className="h-4 w-4" />
-                            {expandedDocs[item.id] ? 'Ẩn khung làm bài' : 'Làm trực tiếp tại đây'}
-                          </button>
-                        )}
-                      </div>
-
-                      {formEmbedUrl && expandedDocs[item.id] && (
-                        <div className="h-[580px] w-full overflow-hidden rounded-xl border border-slate-200 bg-slate-50">
-                          <iframe
-                            src={formEmbedUrl}
-                            title={item.title}
-                            className="h-full w-full"
-                          />
+                            <Play className="h-4 w-4" />
+                            Làm bài ngay
+                          </Link>
+                          {user && quizAttempts.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => setHistoryQuiz(item)}
+                              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50 px-3.5 py-2.5 text-sm font-semibold text-blue-700 transition hover:bg-blue-100"
+                            >
+                              <History className="h-4 w-4" />
+                              Lịch sử ({quizAttempts.length} lần)
+                            </button>
+                          )}
+                          <span className="text-xs font-medium text-slate-500">
+                            Thi trực tiếp trên web ({countQuizQuestions(item.quiz_data)} câu)
+                          </span>
                         </div>
-                      )}
+                      ) : item.url ? (
+                        <>
+                          <div className="flex flex-wrap gap-2">
+                            <a
+                              href={item.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-blue-700"
+                            >
+                              Làm bài ngay
+                              <ExternalLink className="h-4 w-4" />
+                            </a>
+                            {formEmbedUrl && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setExpandedDocs((prev) => ({
+                                    ...prev,
+                                    [item.id]: !prev[item.id],
+                                  }))
+                                }
+                                className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 transition hover:bg-slate-50"
+                              >
+                                <Eye className="h-4 w-4" />
+                                {expandedDocs[item.id] ? 'Ẩn khung làm bài' : 'Làm trực tiếp tại đây'}
+                              </button>
+                            )}
+                          </div>
+
+                          {formEmbedUrl && expandedDocs[item.id] && (
+                            <div className="h-[580px] w-full overflow-hidden rounded-xl border border-slate-200 bg-slate-50">
+                              <iframe
+                                src={formEmbedUrl}
+                                title={item.title}
+                                className="h-full w-full"
+                              />
+                            </div>
+                          )}
+                        </>
+                      ) : null}
                     </div>
                   )}
                 </div>
@@ -726,6 +827,14 @@ export function LessonPage() {
           }}
         />
       )}
+
+      <QuizAttemptsModal
+        open={Boolean(historyQuiz)}
+        onClose={() => setHistoryQuiz(null)}
+        quizTitle={historyQuiz?.title ?? ''}
+        resourceId={historyQuiz?.id ?? ''}
+        attempts={historyQuiz ? (attemptsByQuizId[historyQuiz.id] ?? []) : []}
+      />
     </div>
   )
 }

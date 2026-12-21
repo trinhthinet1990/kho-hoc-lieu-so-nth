@@ -12,6 +12,7 @@ import {
   Sparkles,
   XCircle,
 } from 'lucide-react'
+import { QuizPreviewList } from '../components/QuizPreviewList'
 import { useAuth } from '../contexts/AuthContext'
 import { supabase } from '../lib/supabase'
 import {
@@ -23,6 +24,7 @@ import {
   type Subject,
   type SubmissionStatus,
 } from '../types/database'
+import { countQuizQuestions } from '../types/quiz'
 
 interface ReviewSubmissionItem extends ResourceSubmission {
   subjects: {
@@ -57,6 +59,7 @@ export function ReviewPage() {
 
   const [notesById, setNotesById] = useState<Record<string, string>>({})
   const [signedUrls, setSignedUrls] = useState<Record<string, string>>({})
+  const [expandedQuizIds, setExpandedQuizIds] = useState<Record<string, boolean>>({})
   const [signingId, setSigningId] = useState<string | null>(null)
   const [busyId, setBusyId] = useState<string | null>(null)
 
@@ -313,6 +316,11 @@ export function ReviewPage() {
                     <span className="rounded bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">
                       {RESOURCE_TYPE_LABELS[item.resource_type]}
                     </span>
+                    {item.quiz_data && (
+                      <span className="rounded-full bg-violet-50 px-2.5 py-0.5 text-xs font-semibold text-violet-700 ring-1 ring-violet-200">
+                        Thi trực tiếp ({countQuizQuestions(item.quiz_data)} câu)
+                      </span>
+                    )}
                     <span className="rounded bg-slate-100 px-2 py-0.5 text-xs text-slate-600">
                       {SUBMISSION_GROUP_LABELS[item.submission_group]}
                     </span>
@@ -414,6 +422,32 @@ export function ReviewPage() {
                       Mở liên kết để kiểm tra nội dung
                       <ExternalLink className="h-4 w-4" />
                     </a>
+                  )}
+
+                  {item.quiz_data && (
+                    <div className="space-y-3">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpandedQuizIds((prev) => ({
+                            ...prev,
+                            [item.id]: !prev[item.id],
+                          }))
+                        }
+                        className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-violet-200 bg-violet-50 px-3.5 py-2 text-xs font-semibold text-violet-800 hover:bg-violet-100"
+                      >
+                        <Eye className="h-4 w-4" />
+                        {expandedQuizIds[item.id]
+                          ? 'Thu gọn nội dung đề thi'
+                          : `Xem trước câu hỏi đề thi (${countQuizQuestions(item.quiz_data)} câu)`}
+                      </button>
+
+                      {expandedQuizIds[item.id] && (
+                        <div className="max-h-[460px] overflow-y-auto rounded-xl border border-slate-200 bg-slate-50 p-3">
+                          <QuizPreviewList quizData={item.quiz_data} />
+                        </div>
+                      )}
+                    </div>
                   )}
                 </div>
 

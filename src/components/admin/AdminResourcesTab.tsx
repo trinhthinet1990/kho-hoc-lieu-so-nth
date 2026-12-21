@@ -1,17 +1,23 @@
 import { useCallback, useEffect, useState, type ChangeEvent, type FormEvent } from 'react'
 import {
+  AlertCircle,
   CheckCircle2,
   Eye,
   EyeOff,
+  FileJson,
+  FileUp,
+  Link2,
   Loader2,
   Pencil,
   Plus,
   Rocket,
   Send,
+  Sparkles,
   Trash2,
   Upload,
   X,
 } from 'lucide-react'
+import { QuizPreviewList } from '../QuizPreviewList'
 import { useAuth } from '../../contexts/AuthContext'
 import { supabase } from '../../lib/supabase'
 import {
@@ -34,6 +40,12 @@ import {
   type Subject,
   type SubmissionGroup,
 } from '../../types/database'
+import {
+  countQuizQuestions,
+  SAMPLE_QUIZ_JSON,
+  validateQuizData,
+  type QuizValidationResult,
+} from '../../types/quiz'
 
 interface LessonOption {
   id: string
@@ -85,6 +97,10 @@ export function AdminResourcesTab() {
   const [uploading, setUploading] = useState(false)
   const [uploadStatus, setUploadStatus] = useState<string | null>(null)
   const [pendingFile, setPendingFile] = useState<File | null>(null)
+
+  const [quizMode, setQuizMode] = useState<'json' | 'link'>('json')
+  const [quizJsonText, setQuizJsonText] = useState('')
+  const [quizValidation, setQuizValidation] = useState<QuizValidationResult | null>(null)
 
   const [form, setForm] = useState<ResourceFormState>({
     subject_id: '',
@@ -217,6 +233,9 @@ export function AdminResourcesTab() {
     setEditingId(null)
     setUploadStatus(null)
     setPendingFile(null)
+    setQuizMode('json')
+    setQuizJsonText('')
+    setQuizValidation(null)
     setSuccessMsg(null)
     setError(null)
     setForm({
@@ -250,6 +269,18 @@ export function AdminResourcesTab() {
     setPendingFile(null)
     setSuccessMsg(null)
     setError(null)
+
+    if (item.resource_type === 'quiz' && item.quiz_data) {
+      const formattedJson = JSON.stringify(item.quiz_data, null, 2)
+      setQuizMode('json')
+      setQuizJsonText(formattedJson)
+      setQuizValidation(validateQuizData(formattedJson))
+    } else {
+      setQuizMode('link')
+      setQuizJsonText('')
+      setQuizValidation(null)
+    }
+
     setForm({
       subject_id: item.subject_id,
       grade: item.grade,
@@ -261,7 +292,7 @@ export function AdminResourcesTab() {
       assessment_type: item.assessment_type ?? '',
       duration_minutes: item.duration_minutes ? String(item.duration_minutes) : '',
       semester: item.semester ? (String(item.semester) as '1' | '2') : '',
-      url: item.url,
+      url: item.url ?? '',
       origin_type: item.origin_type,
       author_name: item.author_name ?? '',
       author_class: item.author_class ?? '',
@@ -273,6 +304,33 @@ export function AdminResourcesTab() {
       is_published: item.is_published,
     })
     setFormOpen(true)
+  }
+
+  function handleFillSampleQuiz() {
+    setError(null)
+    setQuizJsonText(SAMPLE_QUIZ_JSON)
+    setQuizValidation(null)
+  }
+
+  async function handleImportQuizJsonFile(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file) return
+
+    setError(null)
+    try {
+      const content = await file.text()
+      setQuizJsonText(content)
+      setQuizValidation(null)
+    } catch {
+      setError('Không thể đọc tệp .json từ máy.')
+    }
+  }
+
+  function handleValidateAndPreviewQuiz() {
+    setError(null)
+    const result = validateQuizData(quizJsonText)
+    setQuizValidation(result)
   }
 
   async function handleFileUpload(e: ChangeEvent<HTMLInputElement>) {
@@ -352,12 +410,24 @@ export function AdminResourcesTab() {
       setError('Vui lòng chọn môn học và nhập tiêu đề học liệu.')
       return
     }
-    if (!pendingFile && !form.url.trim()) {
+
+    const isQuiz = form.resource_type === 'quiz'
+    const isQuizJsonMode = isQuiz && quizMode === 'json'
+    let validatedQuizPayload = null
+
+    if (isQuizJsonMode) {
+      const check = validateQuizData(quizJsonText)
+      setQuizValidation(check)
+      if (!check.valid || !check.data) {
+        setError('Dữ liệu JSON đề kiểm tra chưa hợp lệ. Vui lòng xem lỗi chi tiết bên dưới.')
+        return
+      }
+      validatedQuizPayload = check.data
+    } else if (!pendingFile && !form.url.trim()) {
       setError('Vui lòng nhập đường dẫn học liệu hoặc chọn tệp ảnh/PDF để tải lên.')
       return
     }
 
-    const isQuiz = form.resource_type === 'quiz'
     const durationNum = form.duration_minutes.trim() ? Number(form.duration_minutes) : null
 
     if (isQuiz && durationNum !== null && (!Number.isFinite(durationNum) || durationNum <= 0)) {
@@ -379,7 +449,7 @@ export function AdminResourcesTab() {
         let fileName: string | null = null
         let fileMimeType: string | null = null
 
-        if (pendingFile) {
+        if (pendingFile && !isQuizJsonMode) {
           const safeName = slugifyVietnamese(pendingFile.name.replace(/\.[^.]+$/, '')) || 'hoc-lieu'
           const ext = pendingFile.name.split('.').pop()?.toLowerCase() || 'webp'
           const targetPath = `${user.id}/${Date.now()}-${safeName}.${ext}`
@@ -408,11 +478,16 @@ export function AdminResourcesTab() {
           title: form.title.trim(),
           description: form.description.trim() || form.title.trim(),
           resource_type: form.resource_type,
-          submission_group: pendingFile ? 'static' : form.submission_group,
+          submission_group: isQuizJsonMode
+            ? 'link'
+            : pendingFile
+              ? 'static'
+              : form.submission_group,
           assessment_type: isQuiz && form.assessment_type ? form.assessment_type : null,
           duration_minutes: isQuiz ? durationNum : null,
           semester: isQuiz && form.semester ? (Number(form.semester) as 1 | 2) : null,
-          external_url: storagePath ? null : form.url.trim(),
+          external_url: isQuizJsonMode || storagePath ? null : form.url.trim(),
+          quiz_data: isQuizJsonMode ? validatedQuizPayload : null,
           storage_path: storagePath,
           file_name: fileName,
           file_mime_type: fileMimeType,
@@ -440,8 +515,8 @@ export function AdminResourcesTab() {
       }
 
       // Luồng A: Lưu / Xuất bản trực tiếp trên bảng resources
-      let finalUrl = form.url.trim()
-      if (pendingFile) {
+      let finalUrl: string | null = isQuizJsonMode ? null : form.url.trim() || null
+      if (pendingFile && !isQuizJsonMode) {
         const subjectFolder = form.subject_id || 'chung'
         const safeName = slugifyVietnamese(pendingFile.name.replace(/\.[^.]+$/, '')) || 'file'
         const ext = pendingFile.name.split('.').pop()?.toLowerCase() || 'webp'
@@ -471,11 +546,16 @@ export function AdminResourcesTab() {
         title: form.title.trim(),
         description: form.description.trim() || null,
         resource_type: form.resource_type,
-        submission_group: pendingFile ? 'static' : form.submission_group,
+        submission_group: isQuizJsonMode
+          ? 'link'
+          : pendingFile
+            ? 'static'
+            : form.submission_group,
         assessment_type: isQuiz && form.assessment_type ? form.assessment_type : null,
         duration_minutes: isQuiz ? durationNum : null,
         semester: isQuiz && form.semester ? (Number(form.semester) as 1 | 2) : null,
         url: finalUrl,
+        quiz_data: isQuizJsonMode ? validatedQuizPayload : null,
         origin_type: form.origin_type,
         author_name: form.author_name.trim() || null,
         author_class: form.author_class.trim() || null,
@@ -713,6 +793,10 @@ export function AdminResourcesTab() {
                   value={form.resource_type}
                   onChange={(e) => {
                     const nextType = e.target.value as ResourceType
+                    if (nextType === 'quiz' && form.resource_type !== 'quiz') {
+                      setQuizMode('json')
+                      setQuizValidation(null)
+                    }
                     setForm((prev) => ({
                       ...prev,
                       resource_type: nextType,
@@ -768,134 +852,296 @@ export function AdminResourcesTab() {
 
           {/* Thông tin dành riêng cho Bài kiểm tra (quiz) */}
           {form.resource_type === 'quiz' && (
-            <div className="grid grid-cols-1 gap-4 rounded-xl border border-blue-200 bg-white p-4 sm:grid-cols-3">
+            <div className="space-y-4 rounded-xl border border-blue-200 bg-white p-4">
+              {/* Chọn Hình thức đề */}
               <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-700">
-                  Loại kiểm tra
+                <label className="mb-2 block text-xs font-bold tracking-wide text-slate-700 uppercase">
+                  Hình thức đề kiểm tra *
                 </label>
-                <select
-                  value={form.assessment_type}
-                  onChange={(e) =>
-                    setForm((prev) => ({
-                      ...prev,
-                      assessment_type: e.target.value as AssessmentType | '',
-                    }))
-                  }
-                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm"
-                >
-                  <option value="">-- Chọn loại đề --</option>
-                  {(Object.keys(ASSESSMENT_TYPE_LABELS) as AssessmentType[]).map((key) => (
-                    <option key={key} value={key}>
-                      {ASSESSMENT_TYPE_LABELS[key]}
-                    </option>
-                  ))}
-                </select>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQuizMode('json')
+                      setError(null)
+                    }}
+                    className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3.5 text-left transition ${
+                      quizMode === 'json'
+                        ? 'border-blue-600 bg-blue-50/70 ring-2 ring-blue-600/20'
+                        : 'border-slate-200 bg-slate-50/60 hover:bg-slate-50'
+                    }`}
+                  >
+                    <span
+                      className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${
+                        quizMode === 'json'
+                          ? 'bg-blue-600 text-white'
+                          : 'bg-white text-slate-600 ring-1 ring-slate-200'
+                      }`}
+                    >
+                      <FileJson className="h-4 w-4" />
+                    </span>
+                    <div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-sm font-bold text-slate-900">
+                          Thi trực tiếp trên web (JSON)
+                        </span>
+                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                          <Sparkles className="h-2.5 w-2.5" />
+                          Khuyên dùng
+                        </span>
+                      </div>
+                      <p className="mt-0.5 text-xs text-slate-600">
+                        Chấm điểm tự động theo cấu trúc THPT (4 lựa chọn, Đúng/Sai, Trả lời ngắn)
+                      </p>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQuizMode('link')
+                      setError(null)
+                    }}
+                    className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3.5 text-left transition ${
+                      quizMode === 'link'
+                        ? 'border-blue-600 bg-blue-50/70 ring-2 ring-blue-600/20'
+                        : 'border-slate-200 bg-slate-50/60 hover:bg-slate-50'
+                    }`}
+                  >
+                    <span
+                      className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${
+                        quizMode === 'link'
+                          ? 'bg-blue-600 text-white'
+                          : 'bg-white text-slate-600 ring-1 ring-slate-200'
+                      }`}
+                    >
+                      <Link2 className="h-4 w-4" />
+                    </span>
+                    <div>
+                      <span className="text-sm font-bold text-slate-900">
+                        Liên kết ngoài (Google Forms / PDF)
+                      </span>
+                      <p className="mt-0.5 text-xs text-slate-600">
+                        Dán đường link Google Forms, file PDF hoặc đề trực tuyến có sẵn
+                      </p>
+                    </div>
+                  </button>
+                </div>
               </div>
 
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-700">
-                  Thời lượng (phút)
-                </label>
-                <input
-                  type="number"
-                  min={1}
-                  value={form.duration_minutes}
-                  onChange={(e) =>
-                    setForm((prev) => ({ ...prev, duration_minutes: e.target.value }))
-                  }
-                  placeholder="Ví dụ: 15 hoặc 45"
-                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm"
-                />
-              </div>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">
+                    Loại kiểm tra
+                  </label>
+                  <select
+                    value={form.assessment_type}
+                    onChange={(e) =>
+                      setForm((prev) => ({
+                        ...prev,
+                        assessment_type: e.target.value as AssessmentType | '',
+                      }))
+                    }
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm"
+                  >
+                    <option value="">-- Chọn loại đề --</option>
+                    {(Object.keys(ASSESSMENT_TYPE_LABELS) as AssessmentType[]).map((key) => (
+                      <option key={key} value={key}>
+                        {ASSESSMENT_TYPE_LABELS[key]}
+                      </option>
+                    ))}
+                  </select>
+                </div>
 
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-700">Học kì</label>
-                <select
-                  value={form.semester}
-                  onChange={(e) =>
-                    setForm((prev) => ({ ...prev, semester: e.target.value as '' | '1' | '2' }))
-                  }
-                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm"
-                >
-                  <option value="">Cả năm / Không phân kì</option>
-                  <option value="1">Học kì 1</option>
-                  <option value="2">Học kì 2</option>
-                </select>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">
+                    Thời lượng (phút)
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    value={form.duration_minutes}
+                    onChange={(e) =>
+                      setForm((prev) => ({ ...prev, duration_minutes: e.target.value }))
+                    }
+                    placeholder="Ví dụ: 15 hoặc 45"
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">Học kì</label>
+                  <select
+                    value={form.semester}
+                    onChange={(e) =>
+                      setForm((prev) => ({ ...prev, semester: e.target.value as '' | '1' | '2' }))
+                    }
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm"
+                  >
+                    <option value="">Cả năm / Không phân kì</option>
+                    <option value="1">Học kì 1</option>
+                    <option value="2">Học kì 2</option>
+                  </select>
+                </div>
               </div>
             </div>
           )}
 
-          {/* Đường dẫn hoặc Tải tệp lên materials-public */}
-          <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <label className="text-xs font-semibold text-slate-700">
-                Đường dẫn học liệu (URL) hoặc tải ảnh/PDF lên kho công khai *
-              </label>
+          {/* Khung soạn JSON đề thi trực tiếp hoặc ô URL/Upload */}
+          {form.resource_type === 'quiz' && quizMode === 'json' ? (
+            <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="text-xs font-semibold text-slate-700">
+                  Nội dung bộ câu hỏi chuẩn JSON *
+                </label>
 
-              <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-slate-900 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800">
-                {uploading ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <Upload className="h-3.5 w-3.5" />
-                )}
-                {uploading ? 'Đang xử lý & tải lên...' : 'Tải ảnh (tự nén WebP) / PDF'}
-                <input
-                  type="file"
-                  accept=".webp,.png,.jpg,.jpeg,.pdf,image/webp,image/png,image/jpeg,application/pdf"
-                  onChange={(e) => void handleFileUpload(e)}
-                  disabled={uploading}
-                  className="hidden"
-                />
-              </label>
-            </div>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={handleFillSampleQuiz}
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                  >
+                    <FileJson className="h-3.5 w-3.5 text-blue-600" />
+                    Điền JSON mẫu
+                  </button>
 
-            <input
-              type="url"
-              required={!pendingFile}
-              value={form.url}
-              onChange={(e) => {
-                setPendingFile(null)
-                setForm((prev) => ({ ...prev, url: e.target.value }))
-              }}
-              placeholder={
-                pendingFile
-                  ? `Đã chọn tệp: ${pendingFile.name} (hoặc nhập URL để thay thế)`
-                  : 'https://... (YouTube, Google Drive, Google Forms, HTML5 URL hoặc link Storage)'
-              }
-              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm outline-none focus:border-blue-500"
-            />
+                  <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100">
+                    <FileUp className="h-3.5 w-3.5 text-violet-600" />
+                    Tải file .json từ máy
+                    <input
+                      type="file"
+                      accept=".json,application/json"
+                      onChange={(e) => void handleImportQuizJsonFile(e)}
+                      className="hidden"
+                    />
+                  </label>
 
-            {pendingFile && (
-              <div className="flex items-center justify-between rounded-lg bg-slate-50 px-3 py-1.5 text-xs text-slate-700">
-                <span>
-                  Tệp chờ tải lên: <strong>{pendingFile.name}</strong> (
-                  {formatFileSize(pendingFile.size)})
-                </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPendingFile(null)
-                    setUploadStatus(null)
-                  }}
-                  className="cursor-pointer font-semibold text-red-600 hover:underline"
-                >
-                  Bỏ chọn tệp
-                </button>
+                  <button
+                    type="button"
+                    onClick={handleValidateAndPreviewQuiz}
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-blue-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-700"
+                  >
+                    <Eye className="h-3.5 w-3.5" />
+                    Kiểm tra &amp; Xem trước
+                  </button>
+                </div>
               </div>
-            )}
 
-            {uploadStatus && (
-              <p className="flex items-center gap-1.5 text-xs font-medium text-emerald-700">
-                <CheckCircle2 className="h-4 w-4" />
-                {uploadStatus}
+              <textarea
+                rows={10}
+                value={quizJsonText}
+                onChange={(e) => {
+                  setQuizJsonText(e.target.value)
+                  if (quizValidation) setQuizValidation(null)
+                }}
+                spellCheck={false}
+                placeholder='Dán mã JSON đề kiểm tra vào đây (gồm mảng "sections") hoặc bấm "Điền JSON mẫu" để xem cấu trúc chuẩn...'
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 p-3.5 font-mono text-xs leading-relaxed text-slate-800 outline-none focus:border-blue-500 focus:bg-white"
+              />
+
+              {quizValidation && !quizValidation.valid && (
+                <div className="space-y-1.5 rounded-xl border border-red-200 bg-red-50 p-3.5 text-xs text-red-800">
+                  <p className="flex items-center gap-1.5 font-bold text-red-900">
+                    <AlertCircle className="h-4 w-4 shrink-0 text-red-600" />
+                    Phát hiện {quizValidation.errors.length} lỗi trong JSON đề kiểm tra:
+                  </p>
+                  <ul className="list-disc space-y-1 pl-5">
+                    {quizValidation.errors.map((errMsg, idx) => (
+                      <li key={idx}>{errMsg}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {quizValidation && quizValidation.valid && quizValidation.data && (
+                <div className="space-y-3">
+                  <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs font-semibold text-emerald-800">
+                    <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+                    <span>
+                      Hợp lệ: {quizValidation.sectionCount} phần — {quizValidation.totalQuestions}{' '}
+                      câu hỏi
+                    </span>
+                  </div>
+
+                  <div className="max-h-[420px] overflow-y-auto rounded-xl border border-slate-200 bg-slate-50 p-3">
+                    <QuizPreviewList quizData={quizValidation.data} />
+                  </div>
+                </div>
+              )}
+            </div>
+          ) : (
+            /* Đường dẫn hoặc Tải tệp lên materials-public */
+            <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="text-xs font-semibold text-slate-700">
+                  Đường dẫn học liệu (URL) hoặc tải ảnh/PDF lên kho công khai *
+                </label>
+
+                <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-slate-900 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800">
+                  {uploading ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Upload className="h-3.5 w-3.5" />
+                  )}
+                  {uploading ? 'Đang xử lý & tải lên...' : 'Tải ảnh (tự nén WebP) / PDF'}
+                  <input
+                    type="file"
+                    accept=".webp,.png,.jpg,.jpeg,.pdf,image/webp,image/png,image/jpeg,application/pdf"
+                    onChange={(e) => void handleFileUpload(e)}
+                    disabled={uploading}
+                    className="hidden"
+                  />
+                </label>
+              </div>
+
+              <input
+                type="url"
+                required={!pendingFile}
+                value={form.url}
+                onChange={(e) => {
+                  setPendingFile(null)
+                  setForm((prev) => ({ ...prev, url: e.target.value }))
+                }}
+                placeholder={
+                  pendingFile
+                    ? `Đã chọn tệp: ${pendingFile.name} (hoặc nhập URL để thay thế)`
+                    : 'https://... (YouTube, Google Drive, Google Forms, HTML5 URL hoặc link Storage)'
+                }
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm outline-none focus:border-blue-500"
+              />
+
+              {pendingFile && (
+                <div className="flex items-center justify-between rounded-lg bg-slate-50 px-3 py-1.5 text-xs text-slate-700">
+                  <span>
+                    Tệp chờ tải lên: <strong>{pendingFile.name}</strong> (
+                    {formatFileSize(pendingFile.size)})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPendingFile(null)
+                      setUploadStatus(null)
+                    }}
+                    className="cursor-pointer font-semibold text-red-600 hover:underline"
+                  >
+                    Bỏ chọn tệp
+                  </button>
+                </div>
+              )}
+
+              {uploadStatus && (
+                <p className="flex items-center gap-1.5 text-xs font-medium text-emerald-700">
+                  <CheckCircle2 className="h-4 w-4" />
+                  {uploadStatus}
+                </p>
+              )}
+              <p className="text-[11px] text-slate-500">
+                Ảnh Sketchnote/sơ đồ tự động nén sang WebP (chiều ngang tối đa 1600px, chất lượng
+                0.82) trước khi tải lên bucket <code>materials-public</code>. Chặn tải trực tiếp tệp{' '}
+                <code>.html</code>, <code>.js</code>, <code>.svg</code>.
               </p>
-            )}
-            <p className="text-[11px] text-slate-500">
-              Ảnh Sketchnote/sơ đồ tự động nén sang WebP (chiều ngang tối đa 1600px, chất lượng 0.82)
-              trước khi tải lên bucket <code>materials-public</code>. Chặn tải trực tiếp tệp{' '}
-              <code>.html</code>, <code>.js</code>, <code>.svg</code>.
-            </p>
-          </div>
+            </div>
+          )}
 
           {/* Khai báo nguồn gốc độc lập & AI */}
           <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
@@ -1140,6 +1386,19 @@ export function AdminResourcesTab() {
                   <span className="rounded bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">
                     {RESOURCE_TYPE_LABELS[item.resource_type]}
                   </span>
+                  {item.resource_type === 'quiz' && (
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-xs font-semibold ${
+                        item.quiz_data
+                          ? 'bg-violet-50 text-violet-700 ring-1 ring-violet-200'
+                          : 'bg-slate-100 text-slate-600'
+                      }`}
+                    >
+                      {item.quiz_data
+                        ? `Thi trực tiếp (${countQuizQuestions(item.quiz_data)} câu)`
+                        : 'Link ngoài'}
+                    </span>
+                  )}
                   <span className="rounded bg-slate-100 px-2 py-0.5 text-xs text-slate-600">
                     #{item.sort_order}
                   </span>
@@ -1155,7 +1414,9 @@ export function AdminResourcesTab() {
                 </div>
 
                 <h3 className="mt-1.5 truncate font-bold text-slate-900">{item.title}</h3>
-                <p className="mt-0.5 truncate text-xs text-slate-500">{item.url}</p>
+                <p className="mt-0.5 truncate text-xs text-slate-500">
+                  {item.url || (item.quiz_data ? 'Đề thi trực tiếp trên web (JSON)' : '')}
+                </p>
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
