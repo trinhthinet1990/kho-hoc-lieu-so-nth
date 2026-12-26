@@ -38,6 +38,7 @@ export function App() {
                 <Route path="/bai-hoc/:id" element={<LessonPage />} />
                 <Route path="/kiem-tra/:id" element={<QuizTakePage />} />
                 <Route path="/huong-dan-ai" element={<AiGuidePage />} />
+                <Route path="/ho-so" element={<ProfilePage />} />
                 <Route path="/ca-nhan" element={<ProfilePage />} />
                 <Route path="/duyet-bai" element={<ReviewPage />} />
                 <Route path="/admin" element={<AdminPage />} />

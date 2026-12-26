@@ -12,10 +12,12 @@ import {
   User as UserIcon,
   X,
 } from 'lucide-react'
+import { getShortClassBadge } from '../constants/classes'
 import { useAuth } from '../contexts/AuthContext'
 import { useSubjects } from '../contexts/SubjectsContext'
 import { SubjectIcon } from '../lib/icons'
 import { isSupabaseConfigured } from '../lib/supabase'
+import { ClassOnboardingModal } from './ClassOnboardingModal'
 
 export function Layout({ children }: { children: ReactNode }) {
   const {
@@ -65,6 +67,9 @@ export function Layout({ children }: { children: ReactNode }) {
     'Tài khoản'
   const avatarUrl =
     profile?.avatar_url || (user?.user_metadata?.avatar_url as string | undefined) || null
+  const studentClassBadge =
+    profile?.role === 'student' ? getShortClassBadge(profile.class_name) : null
+  const isProfileRoute = location.pathname === '/ho-so' || location.pathname === '/ca-nhan'
 
   return (
     <div className="relative flex min-h-screen flex-col overflow-x-hidden bg-[#F4F7FC] text-slate-900">
@@ -217,10 +222,10 @@ export function Layout({ children }: { children: ReactNode }) {
                 )}
 
                 <Link
-                  to="/ca-nhan"
-                  title="Trang cá nhân"
+                  to="/ho-so"
+                  title="Hồ sơ & Lớp học"
                   className={`flex items-center gap-2 rounded-xl border px-2.5 py-1.5 transition ${
-                    location.pathname === '/ca-nhan'
+                    isProfileRoute
                       ? 'border-blue-300 bg-blue-50 text-blue-800'
                       : 'border-slate-200 bg-slate-50 text-slate-800 hover:bg-slate-100'
                   }`}
@@ -238,6 +243,11 @@ export function Layout({ children }: { children: ReactNode }) {
                     </span>
                   )}
                   <span className="max-w-[140px] truncate text-sm font-medium">{displayName}</span>
+                  {studentClassBadge && (
+                    <span className="shrink-0 rounded-full bg-blue-100 px-2 py-0.5 text-[11px] font-semibold text-blue-700">
+                      {studentClassBadge}
+                    </span>
+                  )}
                 </Link>
 
                 <button
@@ -358,7 +368,7 @@ export function Layout({ children }: { children: ReactNode }) {
               ) : (
                 <div className="space-y-2">
                   <Link
-                    to="/ca-nhan"
+                    to="/ho-so"
                     onClick={() => setMobileMenuOpen(false)}
                     className="flex items-center gap-2.5 rounded-xl bg-slate-50 p-2.5 hover:bg-slate-100"
                   >
@@ -375,11 +385,18 @@ export function Layout({ children }: { children: ReactNode }) {
                       </span>
                     )}
                     <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-semibold text-slate-900">{displayName}</p>
+                      <div className="flex items-center gap-1.5">
+                        <p className="truncate text-sm font-semibold text-slate-900">{displayName}</p>
+                        {studentClassBadge && (
+                          <span className="shrink-0 rounded-full bg-blue-100 px-2 py-0.5 text-[10px] font-semibold text-blue-700">
+                            {studentClassBadge}
+                          </span>
+                        )}
+                      </div>
                       <p className="truncate text-xs text-slate-500">{user.email}</p>
                     </div>
                     <span className="rounded-lg bg-white px-2 py-1 text-xs font-medium text-blue-700 ring-1 ring-slate-200">
-                      Cá nhân
+                      Hồ sơ
                     </span>
                   </Link>
 
@@ -412,6 +429,8 @@ export function Layout({ children }: { children: ReactNode }) {
       </header>
 
       <main className="relative z-10 flex-1">{children}</main>
+
+      <ClassOnboardingModal />
 
       <footer className="relative z-10 border-t border-slate-200/80 bg-white/90 py-6 backdrop-blur-xs">
         <div className="mx-auto flex max-w-7xl flex-col gap-2 px-4 text-xs text-slate-500 sm:flex-row sm:items-center sm:justify-between sm:px-6">

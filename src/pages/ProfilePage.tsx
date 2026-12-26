@@ -2,11 +2,13 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import {
   AlertTriangle,
+  Award,
   BookOpen,
   CheckCircle2,
   Clock,
   ExternalLink,
   FileUp,
+  History,
   Loader2,
   Lock,
   LogIn,
@@ -14,7 +16,13 @@ import {
   Save,
   User as UserIcon,
 } from 'lucide-react'
+import { ClassSelector, type ClassSelectionValue } from '../components/ClassSelector'
 import { SubmissionFormModal } from '../components/SubmissionFormModal'
+import {
+  FREE_STUDENT_CLASS,
+  getClassesByGrade,
+  parseClassName,
+} from '../constants/classes'
 import { useAuth } from '../contexts/AuthContext'
 import { useSubjects } from '../contexts/SubjectsContext'
 import { supabase } from '../lib/supabase'
@@ -59,6 +67,24 @@ interface SubmissionWithRelations extends ResourceSubmission {
   } | null
 }
 
+interface RecentAttemptRow {
+  id: string
+  resource_id: string
+  score: number
+  correct_count: number
+  total_questions: number
+  time_spent_seconds: number
+  submitted_at: string
+  resources: {
+    id: string
+    title: string
+    grade: number
+    subjects: {
+      name: string
+    } | null
+  } | null
+}
+
 const SUBMISSION_BADGE_CLASS: Record<SubmissionStatus, string> = {
   pending_review: 'bg-amber-50 text-amber-800 ring-1 ring-amber-200',
   content_approved: 'bg-blue-50 text-blue-700 ring-1 ring-blue-200',
@@ -67,16 +93,33 @@ const SUBMISSION_BADGE_CLASS: Record<SubmissionStatus, string> = {
   published: 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200',
 }
 
+function formatDurationReadable(totalSeconds: number): string {
+  const safe = Math.max(0, Math.floor(totalSeconds))
+  const mins = Math.floor(safe / 60)
+  const secs = safe % 60
+  if (mins === 0) return `${secs} giây`
+  if (secs === 0) return `${mins} phút`
+  return `${mins} phút ${secs} giây`
+}
+
 export function ProfilePage() {
   const { user, profile, loading, signInWithGoogle, refreshProfile } = useAuth()
   const { subjects } = useSubjects()
 
   const [fullName, setFullName] = useState('')
   const [schoolName, setSchoolName] = useState('')
-  const [className, setClassName] = useState('')
+  const [classSelection, setClassSelection] = useState<ClassSelectionValue>({
+    studentType: null,
+    grade: null,
+    className: null,
+  })
   const [saving, setSaving] = useState(false)
   const [saveMessage, setSaveMessage] = useState<string | null>(null)
   const [saveError, setSaveError] = useState<string | null>(null)
+
+  const [attempts, setAttempts] = useState<RecentAttemptRow[]>([])
+  const [attemptsLoading, setAttemptsLoading] = useState(false)
+  const [attemptsError, setAttemptsError] = useState<string | null>(null)
 
   const [progressList, setProgressList] = useState<ProgressWithResource[]>([])
   const [progressLoading, setProgressLoading] = useState(false)
@@ -91,10 +134,15 @@ export function ProfilePage() {
 
   useEffect(() => {
     if (!profile) return
+    const parsed = parseClassName(profile.class_name)
     Promise.resolve().then(() => {
       setFullName(profile.full_name ?? '')
       setSchoolName(profile.school_name ?? '')
-      setClassName(profile.class_name ?? '')
+      setClassSelection({
+        studentType: profile.student_type ?? parsed.studentType,
+        grade: profile.grade ?? parsed.grade,
+        className: profile.class_name?.trim() || null,
+      })
     })
   }, [profile])
 
@@ -119,6 +167,47 @@ export function ProfilePage() {
       setSubmissions((data as unknown as SubmissionWithRelations[]) ?? [])
     }
     setSubmissionsLoading(false)
+  }, [uid, profileStatus])
+
+  useEffect(() => {
+    if (!uid || profileStatus === 'locked') return
+    let isMounted = true
+
+    Promise.resolve()
+      .then(async () => {
+        if (!isMounted) return
+        setAttemptsLoading(true)
+        setAttemptsError(null)
+
+        const { data, error } = await supabase
+          .from('quiz_attempts')
+          .select(
+            'id, resource_id, score, correct_count, total_questions, time_spent_seconds, submitted_at, resources(id, title, grade, subjects(name))',
+          )
+          .eq('user_id', uid)
+          .order('submitted_at', { ascending: false })
+          .limit(15)
+
+        if (!isMounted) return
+        if (error) {
+          setAttemptsError(error.message)
+          setAttempts([])
+        } else {
+          setAttempts((data as unknown as RecentAttemptRow[]) ?? [])
+        }
+        setAttemptsLoading(false)
+      })
+      .catch((err: unknown) => {
+        if (!isMounted) return
+        setAttemptsError(
+          err instanceof Error ? err.message : 'Không thể tải lịch sử làm bài kiểm tra.',
+        )
+        setAttemptsLoading(false)
+      })
+
+    return () => {
+      isMounted = false
+    }
   }, [uid, profileStatus])
 
   useEffect(() => {
@@ -163,7 +252,41 @@ export function ProfilePage() {
 
   async function handleSaveProfile(e: FormEvent) {
     e.preventDefault()
-    if (!user || profile?.status !== 'active') return
+    if (!user || !profile || profile.status === 'locked') return
+
+    const trimmedName = fullName.trim()
+    if (!trimmedName) {
+      setSaveError('Vui lòng nhập họ và tên của bạn.')
+      setSaveMessage(null)
+      return
+    }
+
+    if (profile.role === 'student') {
+      if (!classSelection.studentType) {
+        setSaveError('Vui lòng chọn đối tượng: Học sinh trong trường hoặc Học sinh tự do.')
+        setSaveMessage(null)
+        return
+      }
+      if (
+        classSelection.studentType === 'school' &&
+        (!classSelection.grade ||
+          !classSelection.className ||
+          !getClassesByGrade(classSelection.grade).includes(classSelection.className))
+      ) {
+        setSaveError('Vui lòng chọn đầy đủ Khối và Tên lớp hợp lệ.')
+        setSaveMessage(null)
+        return
+      }
+    }
+
+    const nextStudentType = classSelection.studentType
+    const nextGrade = nextStudentType === 'school' ? classSelection.grade : null
+    const nextClassName =
+      nextStudentType === 'free'
+        ? FREE_STUDENT_CLASS
+        : nextStudentType === 'school'
+          ? classSelection.className
+          : null
 
     setSaving(true)
     setSaveMessage(null)
@@ -172,20 +295,23 @@ export function ProfilePage() {
     const { error } = await supabase
       .from('profiles')
       .update({
-        full_name: fullName.trim() || null,
+        full_name: trimmedName,
         school_name: schoolName.trim() || null,
-        class_name: className.trim() || null,
+        student_type: nextStudentType,
+        grade: nextGrade,
+        class_name: nextClassName,
       })
       .eq('id', user.id)
 
-    setSaving(false)
     if (error) {
+      setSaving(false)
       setSaveError(error.message)
       return
     }
 
     await refreshProfile()
-    setSaveMessage('Đã lưu thông tin cá nhân.')
+    setSaving(false)
+    setSaveMessage('Đã cập nhật thông tin cá nhân và lớp học thành công.')
   }
 
   if (loading) {
@@ -202,10 +328,10 @@ export function ProfilePage() {
       <div className="mx-auto max-w-xl px-4 py-12 sm:px-6">
         <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-xs">
           <UserIcon className="mx-auto h-10 w-10 text-blue-600" />
-          <h1 className="mt-3 text-xl font-bold text-slate-900">Trang Cá nhân</h1>
+          <h1 className="mt-3 text-xl font-bold text-slate-900">Hồ sơ cá nhân</h1>
           <p className="mt-2 text-sm text-slate-600">
-            Vui lòng đăng nhập bằng tài khoản Google để xem hồ sơ và theo dõi tiến trình tự học của
-            bạn.
+            Vui lòng đăng nhập bằng tài khoản Google để xem hồ sơ, chọn lớp học và theo dõi tiến
+            trình tự học của bạn.
           </p>
           <button
             type="button"
@@ -220,6 +346,14 @@ export function ProfilePage() {
     )
   }
 
+  const displayName =
+    profile?.full_name?.trim() ||
+    (user.user_metadata?.full_name as string | undefined) ||
+    user.email?.split('@')[0] ||
+    'Tài khoản'
+  const avatarUrl =
+    profile?.avatar_url || (user.user_metadata?.avatar_url as string | undefined) || null
+
   const filteredProgress = progressList.filter((item) => {
     if (!item.resources) return false
     if (subjectFilter !== 'all' && item.resources.subject_id !== subjectFilter) return false
@@ -228,32 +362,59 @@ export function ProfilePage() {
   })
 
   return (
-    <div className="mx-auto max-w-4xl space-y-6 px-4 py-6 sm:px-6 sm:py-8">
+    <div className="mx-auto max-w-5xl space-y-6 px-4 py-6 sm:px-6 sm:py-8">
+      {/* Thẻ thông tin tài khoản hiện tại */}
       <header className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs sm:p-6">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h1 className="text-xl font-bold text-slate-900 sm:text-2xl">Trang Cá nhân</h1>
-            <p className="mt-0.5 text-sm text-slate-600">
-              {profile?.email ?? user.email}
-              {profile ? ` • ${USER_ROLE_LABELS[profile.role]}` : ''}
-            </p>
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-center gap-4">
+            {avatarUrl ? (
+              <img
+                src={avatarUrl}
+                alt={displayName}
+                className="h-14 w-14 shrink-0 rounded-2xl border border-slate-200 object-cover"
+                referrerPolicy="no-referrer"
+              />
+            ) : (
+              <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-blue-100 text-blue-700">
+                <UserIcon className="h-7 w-7" />
+              </span>
+            )}
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="truncate text-xl font-bold text-slate-900 sm:text-2xl">
+                  {displayName}
+                </h1>
+                {profile?.class_name?.trim() && (
+                  <span className="rounded-full bg-blue-50 px-3 py-0.5 text-xs font-bold text-blue-700 ring-1 ring-blue-200">
+                    {profile.class_name}
+                  </span>
+                )}
+              </div>
+              <p className="mt-0.5 truncate text-sm text-slate-600">
+                {profile?.email ?? user.email}
+                {profile ? ` • ${USER_ROLE_LABELS[profile.role]}` : ''}
+              </p>
+            </div>
           </div>
+
           {profile && (
-            <span
-              className={`rounded-full px-3 py-1 text-xs font-semibold ${
-                profile.status === 'active'
-                  ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200'
+            <div className="flex flex-wrap items-center gap-2">
+              <span
+                className={`rounded-full px-3 py-1 text-xs font-semibold ${
+                  profile.status === 'active'
+                    ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200'
+                    : profile.status === 'locked'
+                      ? 'bg-red-50 text-red-700 ring-1 ring-red-200'
+                      : 'bg-amber-50 text-amber-800 ring-1 ring-amber-200'
+                }`}
+              >
+                {profile.status === 'active'
+                  ? 'Đang hoạt động'
                   : profile.status === 'locked'
-                    ? 'bg-red-50 text-red-700 ring-1 ring-red-200'
-                    : 'bg-amber-50 text-amber-800 ring-1 ring-amber-200'
-              }`}
-            >
-              {profile.status === 'active'
-                ? 'Đang hoạt động'
-                : profile.status === 'locked'
-                  ? 'Tạm khóa'
-                  : 'Chờ phê duyệt'}
-            </span>
+                    ? 'Tạm khóa'
+                    : 'Chờ phê duyệt'}
+              </span>
+            </div>
           )}
         </div>
       </header>
@@ -269,8 +430,8 @@ export function ProfilePage() {
                 sản phẩm
               </h2>
               <p className="text-sm leading-relaxed text-amber-900">
-                Trong thời gian chờ phê duyệt, bạn vẫn có thể tự do xem toàn bộ học liệu và đề ôn
-                tập công khai trên hệ thống.
+                Trong thời gian chờ phê duyệt, bạn vẫn có thể tự do xem toàn bộ học liệu, làm đề
+                kiểm tra trực tuyến và cập nhật chính xác lớp học của mình ở bên dưới.
               </p>
               <Link
                 to="/"
@@ -300,77 +461,191 @@ export function ProfilePage() {
         </section>
       )}
 
-      {/* Tài khoản active: Cập nhật hồ sơ & Tiến trình học tập */}
-      {profile?.status === 'active' && (
-        <>
-          <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs sm:p-6">
-            <h2 className="text-base font-bold text-slate-900 sm:text-lg">Thông tin cơ bản</h2>
-            <p className="mt-0.5 text-sm text-slate-600">
-              Cập nhật họ tên, trường và lớp để ghi nhận chính xác khi bạn học tập hoặc đóng góp học
-              liệu.
-            </p>
+      {/* Khối Chỉnh sửa thông tin & Đổi lớp */}
+      {profile && profile.status !== 'locked' && (
+        <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs sm:p-6">
+          <h2 className="text-base font-bold text-slate-900 sm:text-lg">
+            Chỉnh sửa thông tin &amp; Đổi lớp
+          </h2>
+          <p className="mt-0.5 text-sm text-slate-600">
+            Cập nhật họ tên và chọn đúng khối/lớp học (hoặc chuyển sang Học sinh tự do) để hệ thống
+            thống kê chính xác.
+          </p>
 
-            <form onSubmit={(e) => void handleSaveProfile(e)} className="mt-4 space-y-4">
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-                <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">Họ tên</label>
-                  <input
-                    type="text"
-                    value={fullName}
-                    onChange={(e) => setFullName(e.target.value)}
-                    placeholder="Nguyễn Văn A"
-                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm outline-none focus:border-blue-500 focus:bg-white"
-                  />
-                </div>
-
-                <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">Trường</label>
-                  <input
-                    type="text"
-                    value={schoolName}
-                    onChange={(e) => setSchoolName(e.target.value)}
-                    placeholder="THPT ..."
-                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm outline-none focus:border-blue-500 focus:bg-white"
-                  />
-                </div>
-
-                <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">Lớp</label>
-                  <input
-                    type="text"
-                    value={className}
-                    onChange={(e) => setClassName(e.target.value)}
-                    placeholder="Ví dụ: 11A1"
-                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm outline-none focus:border-blue-500 focus:bg-white"
-                  />
-                </div>
+          <form onSubmit={(e) => void handleSaveProfile(e)} className="mt-5 space-y-5">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-700">
+                  Họ và tên <span className="text-red-500">*</span>
+                </label>
+                <input
+                  type="text"
+                  value={fullName}
+                  onChange={(e) => setFullName(e.target.value)}
+                  placeholder="Nguyễn Văn A"
+                  disabled={saving}
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm outline-none focus:border-blue-500 focus:bg-white"
+                />
               </div>
 
-              {saveError && (
-                <p className="text-sm text-red-600">Không thể lưu thông tin: {saveError}</p>
-              )}
-              {saveMessage && (
-                <p className="flex items-center gap-1.5 text-sm font-medium text-emerald-700">
-                  <CheckCircle2 className="h-4 w-4" />
-                  {saveMessage}
-                </p>
-              )}
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-700">
+                  Trường THPT
+                </label>
+                <input
+                  type="text"
+                  value={schoolName}
+                  onChange={(e) => setSchoolName(e.target.value)}
+                  placeholder="THPT ..."
+                  disabled={saving}
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm outline-none focus:border-blue-500 focus:bg-white"
+                />
+              </div>
+            </div>
 
-              <button
-                type="submit"
+            <div>
+              <p className="mb-2 text-xs font-semibold text-slate-700">
+                Chọn lớp học {profile.role === 'student' && <span className="text-red-500">*</span>}
+              </p>
+              <ClassSelector
+                studentType={classSelection.studentType}
+                grade={classSelection.grade}
+                className={classSelection.className}
+                onChange={setClassSelection}
                 disabled={saving}
-                className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
-              >
-                {saving ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <Save className="h-4 w-4" />
-                )}
-                Lưu thông tin
-              </button>
-            </form>
-          </section>
+              />
+            </div>
 
+            {saveError && (
+              <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-700">
+                Không thể lưu thông tin: {saveError}
+              </div>
+            )}
+            {saveMessage && (
+              <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-800">
+                <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+                <span>{saveMessage}</span>
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={saving}
+              className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-blue-700 disabled:opacity-50"
+            >
+              {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+              Lưu thay đổi
+            </button>
+          </form>
+        </section>
+      )}
+
+      {/* Bảng Lịch sử làm bài gần đây của tôi */}
+      {profile && profile.status !== 'locked' && (
+        <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs sm:p-6">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h2 className="flex items-center gap-2 text-base font-bold text-slate-900 sm:text-lg">
+                <History className="h-5 w-5 text-blue-600" />
+                Lịch sử làm bài gần đây của tôi
+              </h2>
+              <p className="mt-0.5 text-sm text-slate-600">
+                Các lượt nộp bài trắc nghiệm trực tuyến gần đây nhất của bạn.
+              </p>
+            </div>
+          </div>
+
+          <div className="mt-4">
+            {attemptsLoading ? (
+              <div className="flex items-center gap-2 py-6 text-sm text-slate-600">
+                <Loader2 className="h-4 w-4 animate-spin text-blue-600" />
+                Đang tải lịch sử làm bài...
+              </div>
+            ) : attemptsError ? (
+              <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+                Không tải được lịch sử làm bài: {attemptsError}
+              </div>
+            ) : attempts.length === 0 ? (
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-6 text-center text-sm text-slate-500">
+                Bạn chưa nộp bài kiểm tra trực tuyến nào. Hãy chọn một đề kiểm tra trong môn học để
+                bắt đầu làm bài.
+              </div>
+            ) : (
+              <div className="overflow-x-auto rounded-xl border border-slate-200">
+                <table className="min-w-full divide-y divide-slate-200 text-sm">
+                  <thead className="bg-slate-50 text-left text-xs font-semibold text-slate-600 uppercase">
+                    <tr>
+                      <th className="px-4 py-3">Đề kiểm tra</th>
+                      <th className="px-4 py-3">Điểm</th>
+                      <th className="px-4 py-3">Số câu đúng</th>
+                      <th className="px-4 py-3">Thời gian làm</th>
+                      <th className="px-4 py-3">Ngày nộp</th>
+                      <th className="px-4 py-3 text-right">Thao tác</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 bg-white">
+                    {attempts.map((attempt) => {
+                      const scoreValue = Number(attempt.score)
+                      const submittedAtText = new Date(attempt.submitted_at).toLocaleString('vi-VN', {
+                        day: '2-digit',
+                        month: '2-digit',
+                        year: 'numeric',
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })
+
+                      return (
+                        <tr key={attempt.id} className="hover:bg-slate-50/70">
+                          <td className="px-4 py-3">
+                            <p className="font-semibold text-slate-900">
+                              {attempt.resources?.title ?? 'Đề kiểm tra'}
+                            </p>
+                            {attempt.resources && (
+                              <p className="mt-0.5 text-xs text-slate-500">
+                                {attempt.resources.subjects?.name ?? 'Môn học'} • Lớp{' '}
+                                {attempt.resources.grade}
+                              </p>
+                            )}
+                          </td>
+                          <td className="px-4 py-3 whitespace-nowrap">
+                            <span className="inline-flex items-center gap-1 rounded-full bg-blue-50 px-2.5 py-0.5 text-xs font-bold text-blue-700">
+                              <Award className="h-3.5 w-3.5" />
+                              {Number.isFinite(scoreValue) ? scoreValue.toFixed(2) : attempt.score} /
+                              10
+                            </span>
+                          </td>
+                          <td className="px-4 py-3 whitespace-nowrap text-slate-700">
+                            {attempt.correct_count}/{attempt.total_questions}
+                          </td>
+                          <td className="px-4 py-3 whitespace-nowrap text-slate-600">
+                            {formatDurationReadable(attempt.time_spent_seconds)}
+                          </td>
+                          <td className="px-4 py-3 whitespace-nowrap text-xs text-slate-500">
+                            {submittedAtText}
+                          </td>
+                          <td className="px-4 py-3 text-right whitespace-nowrap">
+                            <Link
+                              to={`/kiem-tra/${attempt.resource_id}?attempt=${attempt.id}`}
+                              className="inline-flex items-center gap-1 rounded-xl border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700 transition hover:bg-blue-100"
+                            >
+                              Xem lại bài
+                              <ExternalLink className="h-3.5 w-3.5" />
+                            </Link>
+                          </td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </section>
+      )}
+
+      {/* Tài khoản active: Tiến trình học tập & Học liệu đã gửi */}
+      {profile?.status === 'active' && (
+        <>
           <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs sm:p-6">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div>
@@ -398,9 +673,7 @@ export function ProfilePage() {
 
                 <select
                   value={statusFilter}
-                  onChange={(e) =>
-                    setStatusFilter(e.target.value as 'all' | ProgressStatus)
-                  }
+                  onChange={(e) => setStatusFilter(e.target.value as 'all' | ProgressStatus)}
                   className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-800 outline-none focus:border-blue-500"
                 >
                   <option value="all">Tất cả trạng thái</option>

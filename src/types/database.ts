@@ -1,3 +1,4 @@
+import type { Grade, StudentType } from '../constants/classes'
 import type { QuizData } from './quiz'
 
 export type UserRole = 'student' | 'reviewer' | 'admin'
@@ -72,7 +73,9 @@ export interface Profile {
   full_name: string | null
   avatar_url: string | null
   school_name: string | null
+  grade: Grade | null
   class_name: string | null
+  student_type: StudentType | null
   role: UserRole
   status: UserStatus
 }

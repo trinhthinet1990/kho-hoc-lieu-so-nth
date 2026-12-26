@@ -6,11 +6,13 @@ import {
   ClipboardCheck,
   FileStack,
   FolderTree,
+  GraduationCap,
   Loader2,
   ShieldCheck,
   Users,
 } from 'lucide-react'
 import { AdminAccountsTab } from '../components/admin/AdminAccountsTab'
+import { AdminClassTrackingTab } from '../components/admin/AdminClassTrackingTab'
 import { AdminCurriculumTab } from '../components/admin/AdminCurriculumTab'
 import { AdminEvidenceStatsTab } from '../components/admin/AdminEvidenceStatsTab'
 import { AdminResourcesTab } from '../components/admin/AdminResourcesTab'
@@ -24,6 +26,7 @@ type AdminTab =
   | 'resources'
   | 'review_publish'
   | 'accounts'
+  | 'class_tracking'
   | 'evidence_stats'
 
 export function AdminPage() {
@@ -126,6 +129,19 @@ export function AdminPage() {
 
           <button
             type="button"
+            onClick={() => setActiveTab('class_tracking')}
+            className={`inline-flex cursor-pointer items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition ${
+              activeTab === 'class_tracking'
+                ? 'bg-slate-900 text-white'
+                : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+            }`}
+          >
+            <GraduationCap className="h-4 w-4" />
+            Theo dõi theo lớp
+          </button>
+
+          <button
+            type="button"
             onClick={() => setActiveTab('evidence_stats')}
             className={`inline-flex cursor-pointer items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition ${
               activeTab === 'evidence_stats'
@@ -145,6 +161,7 @@ export function AdminPage() {
         {activeTab === 'resources' && <AdminResourcesTab />}
         {activeTab === 'review_publish' && <AdminReviewPublishTab />}
         {activeTab === 'accounts' && <AdminAccountsTab />}
+        {activeTab === 'class_tracking' && <AdminClassTrackingTab />}
         {activeTab === 'evidence_stats' && <AdminEvidenceStatsTab />}
       </section>
     </div>
