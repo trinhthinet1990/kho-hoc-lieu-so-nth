@@ -60,11 +60,7 @@ export function Layout({ children }: { children: ReactNode }) {
     setAuthBusy(false)
   }
 
-  const displayName =
-    profile?.full_name?.trim() ||
-    (user?.user_metadata?.full_name as string | undefined) ||
-    user?.email?.split('@')[0] ||
-    'Tài khoản'
+  const displayName = profile?.full_name?.trim() || user?.email || 'Tài khoản'
   const avatarUrl =
     profile?.avatar_url || (user?.user_metadata?.avatar_url as string | undefined) || null
   const studentClassBadge =

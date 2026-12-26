@@ -34,6 +34,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const user = session?.user ?? null
   const userId = user?.id ?? null
 
+  // Chỉ đọc hồ sơ từ bảng profiles; tuyệt đối không lấy user_metadata.full_name ghi đè lại
   const loadProfileById = useCallback(async (uid: string): Promise<Profile | null> => {
     const { data, error } = await supabase
       .from('profiles')

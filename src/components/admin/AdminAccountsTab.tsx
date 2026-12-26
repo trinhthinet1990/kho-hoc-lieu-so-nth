@@ -20,6 +20,7 @@ import {
   type Grade,
 } from '../../constants/classes'
 import { useAuth } from '../../contexts/AuthContext'
+import { validateRealFullName } from '../../lib/profileName'
 import { supabase } from '../../lib/supabase'
 import {
   USER_ROLE_LABELS,
@@ -94,8 +95,9 @@ export function AdminAccountsTab() {
   const [selectedSubjectIds, setSelectedSubjectIds] = useState<string[]>([])
   const [savingAssignment, setSavingAssignment] = useState(false)
 
-  // Modal đổi lớp cho học sinh
+  // Modal sửa tên & lớp cho học sinh
   const [editingClassTarget, setEditingClassTarget] = useState<Profile | null>(null)
+  const [modalFullName, setModalFullName] = useState('')
   const [modalClassSelection, setModalClassSelection] = useState<ClassSelectionValue>({
     studentType: null,
     grade: null,
@@ -187,6 +189,7 @@ export function AdminAccountsTab() {
   function openChangeClassModal(target: Profile) {
     const parsed = parseClassName(target.class_name)
     setEditingClassTarget(target)
+    setModalFullName(target.full_name?.trim() || '')
     setModalClassSelection({
       studentType: target.student_type ?? parsed.studentType,
       grade: target.grade ?? parsed.grade,
@@ -198,7 +201,13 @@ export function AdminAccountsTab() {
   async function handleSaveStudentClass() {
     if (!editingClassTarget) return
 
-    if (!modalClassSelection.studentType) {
+    const nameCheck = validateRealFullName(modalFullName)
+    if (!nameCheck.valid) {
+      setModalClassError(nameCheck.error)
+      return
+    }
+
+    if (!modalClassSelection.studentType && editingClassTarget.class_name?.trim()) {
       setModalClassError('Vui lòng chọn đối tượng: Học sinh trong trường hoặc Học sinh tự do.')
       return
     }
@@ -213,12 +222,14 @@ export function AdminAccountsTab() {
       return
     }
 
-    const nextGrade =
-      modalClassSelection.studentType === 'free' ? null : modalClassSelection.grade
+    const nextStudentType = modalClassSelection.studentType
+    const nextGrade = nextStudentType === 'school' ? modalClassSelection.grade : null
     const nextClassName =
-      modalClassSelection.studentType === 'free'
+      nextStudentType === 'free'
         ? FREE_STUDENT_CLASS
-        : modalClassSelection.className
+        : nextStudentType === 'school'
+          ? modalClassSelection.className
+          : null
 
     setSavingClass(true)
     setModalClassError(null)
@@ -228,7 +239,8 @@ export function AdminAccountsTab() {
     const { error: updateError } = await supabase
       .from('profiles')
       .update({
-        student_type: modalClassSelection.studentType,
+        full_name: nameCheck.normalized,
+        student_type: nextStudentType,
         grade: nextGrade,
         class_name: nextClassName,
       })
@@ -236,16 +248,17 @@ export function AdminAccountsTab() {
 
     setSavingClass(false)
     if (updateError) {
-      setModalClassError(`Không thể cập nhật lớp: ${updateError.message}`)
+      setModalClassError(`Không thể cập nhật thông tin: ${updateError.message}`)
       return
     }
 
-    const targetLabel = editingClassTarget.full_name?.trim() || editingClassTarget.email
     if (editingClassTarget.id === currentUser?.id) {
       await refreshProfile()
     }
     setEditingClassTarget(null)
-    setSuccessMsg(`Đã cập nhật lớp cho ${targetLabel} thành "${nextClassName}".`)
+    setSuccessMsg(
+      `Đã cập nhật thông tin cho ${nameCheck.normalized}${nextClassName ? ` (${nextClassName})` : ''}.`,
+    )
     await loadData()
   }
 
@@ -590,7 +603,7 @@ export function AdminAccountsTab() {
         </div>
       )}
 
-      {/* Modal Đổi lớp cho học sinh */}
+      {/* Modal Sửa tên & lớp cho học sinh */}
       {editingClassTarget && (
         <div
           role="dialog"
@@ -606,12 +619,9 @@ export function AdminAccountsTab() {
                 </span>
                 <div>
                   <h3 id="admin-change-class-title" className="text-base font-bold text-slate-900">
-                    Đổi lớp học sinh
+                    Sửa tên &amp; lớp học sinh
                   </h3>
-                  <p className="text-xs text-slate-600">
-                    {editingClassTarget.full_name?.trim() || editingClassTarget.email} (
-                    {editingClassTarget.email})
-                  </p>
+                  <p className="text-xs text-slate-600">{editingClassTarget.email}</p>
                 </div>
               </div>
               <button
@@ -626,13 +636,36 @@ export function AdminAccountsTab() {
             </div>
 
             <div className="mt-4 space-y-4">
-              <ClassSelector
-                studentType={modalClassSelection.studentType}
-                grade={modalClassSelection.grade}
-                className={modalClassSelection.className}
-                onChange={setModalClassSelection}
-                disabled={savingClass}
-              />
+              <div>
+                <label
+                  htmlFor="admin-edit-full-name"
+                  className="mb-1.5 block text-xs font-semibold tracking-wide text-slate-700 uppercase"
+                >
+                  Họ và tên <span className="text-red-500">*</span>
+                </label>
+                <input
+                  id="admin-edit-full-name"
+                  type="text"
+                  value={modalFullName}
+                  onChange={(e) => setModalFullName(e.target.value)}
+                  placeholder="Nhập đầy đủ họ và tên thật, ví dụ: Nguyễn Minh Anh"
+                  disabled={savingClass}
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-blue-500 focus:bg-white"
+                />
+              </div>
+
+              <div>
+                <p className="mb-2 text-xs font-semibold tracking-wide text-slate-700 uppercase">
+                  Lớp học
+                </p>
+                <ClassSelector
+                  studentType={modalClassSelection.studentType}
+                  grade={modalClassSelection.grade}
+                  className={modalClassSelection.className}
+                  onChange={setModalClassSelection}
+                  disabled={savingClass}
+                />
+              </div>
 
               {modalClassError && (
                 <div className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm font-medium text-red-700">
@@ -656,7 +689,7 @@ export function AdminAccountsTab() {
                   className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-blue-600 px-5 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
                 >
                   {savingClass && <Loader2 className="h-4 w-4 animate-spin" />}
-                  Lưu lớp mới
+                  Lưu thay đổi
                 </button>
               </div>
             </div>
@@ -721,7 +754,7 @@ function FragmentRow({
               </span>
             )}
           </div>
-          <p className="mt-0.5 text-xs text-slate-600">{p.email}</p>
+          {p.full_name?.trim() && <p className="mt-0.5 text-xs text-slate-600">{p.email}</p>}
           {p.school_name && <p className="mt-0.5 text-xs text-slate-500">{p.school_name}</p>}
         </td>
 
@@ -788,7 +821,7 @@ function FragmentRow({
                 className="inline-flex cursor-pointer items-center gap-1 rounded-xl border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-100 disabled:opacity-50"
               >
                 <Pencil className="h-3.5 w-3.5" />
-                Đổi lớp
+                Sửa tên / lớp
               </button>
             )}
 

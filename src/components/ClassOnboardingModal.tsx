@@ -1,7 +1,8 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { GraduationCap, Loader2, LogOut } from 'lucide-react'
-import { FREE_STUDENT_CLASS, parseClassName } from '../constants/classes'
+import { FREE_STUDENT_CLASS, getClassesByGrade, parseClassName } from '../constants/classes'
 import { useAuth } from '../contexts/AuthContext'
+import { validateRealFullName } from '../lib/profileName'
 import { supabase } from '../lib/supabase'
 import { ClassSelector, type ClassSelectionValue } from './ClassSelector'
 
@@ -28,16 +29,11 @@ export function ClassOnboardingModal() {
   useEffect(() => {
     if (!shouldShow || !profile) return
 
-    const fallbackName =
-      profile.full_name?.trim() ||
-      (user?.user_metadata?.full_name as string | undefined)?.trim() ||
-      (user?.user_metadata?.name as string | undefined)?.trim() ||
-      ''
-
     const parsed = parseClassName(profile.class_name)
 
     Promise.resolve().then(() => {
-      setFullName(fallbackName)
+      // Để trống ô họ tên để học sinh tự nhập tên thật thay vì biệt danh Google/email
+      setFullName('')
       setSelection({
         studentType: profile.student_type ?? parsed.studentType,
         grade: profile.grade ?? parsed.grade,
@@ -45,7 +41,7 @@ export function ClassOnboardingModal() {
       })
       setErrorMessage(null)
     })
-  }, [shouldShow, profile, user])
+  }, [shouldShow, profile])
 
   if (!shouldShow || !user || !profile) {
     return null
@@ -55,9 +51,9 @@ export function ClassOnboardingModal() {
     e.preventDefault()
     if (!user) return
 
-    const trimmedName = fullName.trim()
-    if (!trimmedName) {
-      setErrorMessage('Vui lòng nhập họ và tên của bạn.')
+    const nameCheck = validateRealFullName(fullName)
+    if (!nameCheck.valid) {
+      setErrorMessage(nameCheck.error)
       return
     }
 
@@ -66,7 +62,12 @@ export function ClassOnboardingModal() {
       return
     }
 
-    if (selection.studentType === 'school' && (!selection.grade || !selection.className)) {
+    if (
+      selection.studentType === 'school' &&
+      (!selection.grade ||
+        !selection.className ||
+        !getClassesByGrade(selection.grade).includes(selection.className))
+    ) {
       setErrorMessage('Vui lòng chọn đầy đủ Khối và Tên lớp của bạn.')
       return
     }
@@ -81,7 +82,7 @@ export function ClassOnboardingModal() {
     const { error } = await supabase
       .from('profiles')
       .update({
-        full_name: trimmedName,
+        full_name: nameCheck.normalized,
         student_type: selection.studentType,
         grade: nextGrade,
         class_name: nextClassName,
@@ -134,10 +135,13 @@ export function ClassOnboardingModal() {
               type="text"
               value={fullName}
               onChange={(e) => setFullName(e.target.value)}
-              placeholder="Ví dụ: Nguyễn Văn An"
+              placeholder="Nhập đầy đủ họ và tên thật, ví dụ: Nguyễn Minh Anh"
               disabled={saving}
               className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-900 outline-none transition focus:border-blue-500 focus:bg-white"
             />
+            <p className="mt-1.5 text-xs text-slate-500">
+              Ghi đúng họ tên theo sổ điểm để thầy cô theo dõi và chấm bài
+            </p>
           </div>
 
           <div>

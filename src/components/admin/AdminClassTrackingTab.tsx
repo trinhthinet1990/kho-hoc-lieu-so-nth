@@ -684,7 +684,9 @@ export function AdminClassTrackingTab() {
                           <td className="px-4 py-3 text-slate-500">{row.stt}</td>
                           <td className="px-4 py-3">
                             <p className="font-semibold text-slate-900">{row.fullName}</p>
-                            <p className="text-xs text-slate-500">{row.student.email}</p>
+                            {row.student.full_name?.trim() && (
+                              <p className="text-xs text-slate-500">{row.student.email}</p>
+                            )}
                           </td>
                           <td className="px-4 py-3 whitespace-nowrap">
                             <span className="rounded-full bg-blue-50 px-2.5 py-0.5 text-xs font-semibold text-blue-700">
@@ -724,7 +726,9 @@ export function AdminClassTrackingTab() {
                           <td className="px-4 py-3 text-slate-500">{row.stt}</td>
                           <td className="px-4 py-3">
                             <p className="font-semibold text-slate-900">{row.fullName}</p>
-                            <p className="text-xs text-slate-500">{row.student.email}</p>
+                            {row.student.full_name?.trim() && (
+                              <p className="text-xs text-slate-500">{row.student.email}</p>
+                            )}
                           </td>
                           <td className="px-4 py-3 whitespace-nowrap">
                             <span className="rounded-full bg-blue-50 px-2.5 py-0.5 text-xs font-semibold text-blue-700">

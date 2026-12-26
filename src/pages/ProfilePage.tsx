@@ -25,6 +25,7 @@ import {
 } from '../constants/classes'
 import { useAuth } from '../contexts/AuthContext'
 import { useSubjects } from '../contexts/SubjectsContext'
+import { validateRealFullName } from '../lib/profileName'
 import { supabase } from '../lib/supabase'
 import {
   RESOURCE_TYPE_LABELS,
@@ -254,9 +255,9 @@ export function ProfilePage() {
     e.preventDefault()
     if (!user || !profile || profile.status === 'locked') return
 
-    const trimmedName = fullName.trim()
-    if (!trimmedName) {
-      setSaveError('Vui lòng nhập họ và tên của bạn.')
+    const nameCheck = validateRealFullName(fullName)
+    if (!nameCheck.valid) {
+      setSaveError(nameCheck.error)
       setSaveMessage(null)
       return
     }
@@ -295,7 +296,7 @@ export function ProfilePage() {
     const { error } = await supabase
       .from('profiles')
       .update({
-        full_name: trimmedName,
+        full_name: nameCheck.normalized,
         school_name: schoolName.trim() || null,
         student_type: nextStudentType,
         grade: nextGrade,
@@ -309,6 +310,7 @@ export function ProfilePage() {
       return
     }
 
+    setFullName(nameCheck.normalized)
     await refreshProfile()
     setSaving(false)
     setSaveMessage('Đã cập nhật thông tin cá nhân và lớp học thành công.')
@@ -346,11 +348,7 @@ export function ProfilePage() {
     )
   }
 
-  const displayName =
-    profile?.full_name?.trim() ||
-    (user.user_metadata?.full_name as string | undefined) ||
-    user.email?.split('@')[0] ||
-    'Tài khoản'
+  const displayName = profile?.full_name?.trim() || user.email || 'Tài khoản'
   const avatarUrl =
     profile?.avatar_url || (user.user_metadata?.avatar_url as string | undefined) || null
 
